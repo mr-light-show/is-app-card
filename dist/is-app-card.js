@@ -3,7 +3,7 @@ import { keyed } from "https://unpkg.com/lit@3.3.3/directives/keyed.js?module";
 
 const CARD_TAG = "is-app-card";
 const CARD_TYPE = `custom:${CARD_TAG}`;
-const CARD_VERSION = "1.0.8";
+const CARD_VERSION = "1.0.9";
 
 const HELPERS_PROMISE =
   typeof window !== "undefined" && window.loadCardHelpers
@@ -66,12 +66,28 @@ function probeNestedCard(branchConfig, method) {
   }
 }
 
+let cardPickerLoadPromise = null;
+
+function ensureCardPickerLoaded() {
+  if (customElements.get("hui-card-picker")) {
+    return Promise.resolve();
+  }
+  if (!cardPickerLoadPromise) {
+    const stackCard = customElements.get("hui-vertical-stack-card");
+    cardPickerLoadPromise = stackCard?.getConfigElement
+      ? Promise.resolve(stackCard.getConfigElement())
+      : Promise.resolve();
+  }
+  return cardPickerLoadPromise;
+}
+
 class IsAppCardEditor extends LitElement {
   static get properties() {
     return {
-      lovelace: { attribute: false },
       _config: { state: true },
       _selectedTab: { state: true },
+      _pickerReady: { state: true },
+      _pickerEpoch: { state: true },
     };
   }
 
@@ -80,6 +96,9 @@ class IsAppCardEditor extends LitElement {
     this._config = {};
     this._selectedTab = "app_card";
     this._hass = undefined;
+    this._lovelace = undefined;
+    this._pickerReady = !!customElements.get("hui-card-picker");
+    this._pickerEpoch = { app_card: 0, nonapp_card: 0 };
   }
 
   createRenderRoot() {
@@ -101,6 +120,33 @@ class IsAppCardEditor extends LitElement {
 
   get hass() {
     return this._hass;
+  }
+
+  set lovelace(lovelace) {
+    const changed = this._lovelace !== lovelace;
+    this._lovelace = lovelace;
+    if (changed) {
+      this.requestUpdate();
+    }
+  }
+
+  get lovelace() {
+    return this._lovelace;
+  }
+
+  connectedCallback() {
+    super.connectedCallback();
+    this._loadCardPicker();
+  }
+
+  _loadCardPicker() {
+    if (this._pickerReady) {
+      return;
+    }
+    void ensureCardPickerLoaded().then(() => {
+      this._pickerReady = true;
+      this.requestUpdate();
+    });
   }
 
   _normalizeConfig(config) {
@@ -144,6 +190,11 @@ class IsAppCardEditor extends LitElement {
   _clearBranch(branch) {
     const next = { ...this._config };
     delete next[branch];
+    this._pickerEpoch = {
+      ...this._pickerEpoch,
+      [branch]: (this._pickerEpoch[branch] || 0) + 1,
+    };
+    this._loadCardPicker();
     this._fireConfigChanged(next);
   }
 
@@ -156,6 +207,33 @@ class IsAppCardEditor extends LitElement {
 
   _selectTab(ev) {
     this._selectedTab = ev.detail.name;
+  }
+
+  _renderCardPicker(branchKey) {
+    if (!this.hass || !this.lovelace) {
+      return html`<p class="hint">Pick a card for this branch.</p>`;
+    }
+    if (!this._pickerReady) {
+      this._loadCardPicker();
+      return html`
+        <p class="hint">Pick a card for this branch.</p>
+        <p class="hint loading">Loading card picker…</p>
+      `;
+    }
+
+    return html`
+      <p class="hint">Pick a card for this branch.</p>
+      ${keyed(
+        `${branchKey}-picker-${this._pickerEpoch[branchKey] || 0}`,
+        html`
+          <hui-card-picker
+            .hass=${this.hass}
+            .lovelace=${this.lovelace}
+            @config-changed=${(ev) => this._cardPicked(branchKey, ev)}
+          ></hui-card-picker>
+        `
+      )}
+    `;
   }
 
   _renderBranchPanel(branchKey) {
@@ -199,14 +277,7 @@ class IsAppCardEditor extends LitElement {
                 `
               )}
             `
-          : html`
-              <p class="hint">Pick a card for this branch.</p>
-              <hui-card-picker
-                .hass=${this.hass}
-                .lovelace=${this.lovelace}
-                @config-changed=${(ev) => this._cardPicked(branchKey, ev)}
-              ></hui-card-picker>
-            `}
+          : this._renderCardPicker(branchKey)}
       </section>
     `;
   }
@@ -282,6 +353,9 @@ class IsAppCardEditor extends LitElement {
         color: var(--secondary-text-color);
         margin: 0 0 12px;
       }
+      .hint.loading {
+        font-style: italic;
+      }
       .link {
         background: none;
         border: none;
@@ -312,7 +386,8 @@ class IsAppCardEditor extends LitElement {
 customElements.define("is-app-card-editor", IsAppCardEditor);
 
 class IsAppCard extends HTMLElement {
-  static getConfigElement() {
+  static async getConfigElement() {
+    await ensureCardPickerLoaded();
     return document.createElement("is-app-card-editor");
   }
 
