@@ -114,7 +114,7 @@ The card detects the Companion app client-side:
 
 **Companion app** → `app_card` branch. **Everything else** (desktop browser, mobile Safari/Chrome, etc.) → `nonapp_card` branch.
 
-If the active branch is not configured, the card renders empty (no error).
+If the active branch is not configured, the card **collapses** on the dashboard (no grid space). In the card editor preview, a short placeholder is shown instead.
 
 ## Limitations
 

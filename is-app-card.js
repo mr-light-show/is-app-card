@@ -3,7 +3,14 @@ import { keyed } from "https://unpkg.com/lit@3.3.3/directives/keyed.js?module";
 
 const CARD_TAG = "is-app-card";
 const CARD_TYPE = `custom:${CARD_TAG}`;
-const CARD_VERSION = "1.0.9";
+const CARD_VERSION = "1.0.10";
+
+const EMPTY_GRID_OPTIONS = {
+  rows: 0,
+  columns: 0,
+  min_rows: 0,
+  min_columns: 0,
+};
 
 const HELPERS_PROMISE =
   typeof window !== "undefined" && window.loadCardHelpers
@@ -403,6 +410,8 @@ class IsAppCard extends HTMLElement {
     this._child = null;
     this._layout = undefined;
     this._cachedGridOptions = null;
+    this._branchVisible = true;
+    this._preview = false;
     this._isApp = detectIsApp();
     this._onVisibilityChange = () => {
       const next = detectIsApp();
@@ -438,6 +447,20 @@ class IsAppCard extends HTMLElement {
     return this._layout;
   }
 
+  set preview(preview) {
+    this._preview = preview;
+    if (this._child) {
+      this._child.preview = preview;
+    }
+    if (this._config && this._helpers) {
+      this._renderActiveBranch();
+    }
+  }
+
+  get preview() {
+    return this._preview;
+  }
+
   setConfig(config) {
     if (!config || typeof config !== "object") {
       throw new Error("Invalid configuration");
@@ -458,6 +481,11 @@ class IsAppCard extends HTMLElement {
   }
 
   getCardSize() {
+    const branchConfig = this._pickBranchConfig();
+    if (!branchConfig) {
+      return this._preview ? 1 : 0;
+    }
+
     if (this._child && typeof this._child.getCardSize === "function") {
       try {
         const size = this._child.getCardSize();
@@ -470,8 +498,7 @@ class IsAppCard extends HTMLElement {
       }
     }
 
-    const branchConfig = this._pickBranchConfig();
-    const probed = branchConfig ? probeNestedCard(branchConfig, "getCardSize") : null;
+    const probed = probeNestedCard(branchConfig, "getCardSize");
     if (typeof probed === "number") {
       return probed;
     }
@@ -482,6 +509,14 @@ class IsAppCard extends HTMLElement {
   }
 
   getGridOptions() {
+    const branchConfig = this._pickBranchConfig();
+    if (!branchConfig) {
+      if (this._preview) {
+        return { rows: 1, columns: 3, min_rows: 1, min_columns: 2 };
+      }
+      return { ...EMPTY_GRID_OPTIONS };
+    }
+
     if (this._child?.getGridOptions) {
       return this._child.getGridOptions() || {};
     }
@@ -489,14 +524,11 @@ class IsAppCard extends HTMLElement {
       return this._cachedGridOptions;
     }
 
-    const branchConfig = this._pickBranchConfig();
-    if (branchConfig?.grid_options) {
+    if (branchConfig.grid_options) {
       return branchConfig.grid_options;
     }
 
-    const probed = branchConfig
-      ? probeNestedCard(branchConfig, "getGridOptions")
-      : null;
+    const probed = probeNestedCard(branchConfig, "getGridOptions");
     if (probed) {
       return probed;
     }
@@ -528,6 +560,53 @@ class IsAppCard extends HTMLElement {
     this._renderActiveBranch();
   }
 
+  _setBranchVisible(visible) {
+    if (this._branchVisible === visible) {
+      return;
+    }
+    this._branchVisible = visible;
+
+    if (visible) {
+      this.hidden = false;
+      this.style.display = "block";
+    } else {
+      this.hidden = true;
+      this.style.display = "none";
+      this._child = null;
+      this._cachedGridOptions = null;
+    }
+
+    this.dispatchEvent(
+      new CustomEvent("card-visibility-changed", {
+        detail: { value: visible },
+        bubbles: true,
+        composed: true,
+      })
+    );
+    this._notifyGridUpdated();
+  }
+
+  _renderEmptyBranch(branchKey) {
+    this.replaceChildren();
+    this._child = null;
+    this._cachedGridOptions = null;
+    this._activeBranchKey = branchKey;
+    this._activeBranchConfig = undefined;
+
+    if (this._preview) {
+      this._setBranchVisible(true);
+      const placeholder = document.createElement("div");
+      placeholder.className = "is-app-card-placeholder";
+      placeholder.textContent = "No card for this branch";
+      placeholder.style.cssText =
+        "padding: 16px; text-align: center; color: var(--secondary-text-color); font-size: 0.9em;";
+      this.appendChild(placeholder);
+      return;
+    }
+
+    this._setBranchVisible(false);
+  }
+
   _renderActiveBranch() {
     if (!this._config || !this._helpers) return;
 
@@ -545,15 +624,13 @@ class IsAppCard extends HTMLElement {
       return;
     }
 
-    this.replaceChildren();
-
     if (!branchConfig) {
-      this._child = null;
-      this._cachedGridOptions = null;
-      this._activeBranchKey = branchKey;
-      this._activeBranchConfig = branchConfig;
+      this._renderEmptyBranch(branchKey);
       return;
     }
+
+    this.replaceChildren();
+    this._setBranchVisible(true);
 
     const child = this._helpers.createCardElement(branchConfig);
 
@@ -562,6 +639,9 @@ class IsAppCard extends HTMLElement {
     }
     if (this._layout !== undefined) {
       child.layout = this._layout;
+    }
+    if (this._preview) {
+      child.preview = this._preview;
     }
 
     this._child = child;
